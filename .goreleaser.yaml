@@ -2,6 +2,8 @@
 # Make sure to check the documentation at https://goreleaser.com
 version: 2
 
+project_name: immich-go
+
 before:
   hooks:
     # You may remove this if you don't use go modules.

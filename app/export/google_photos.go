@@ -2,10 +2,14 @@ package export
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/simulot/immich-go/adapters"
@@ -30,13 +34,40 @@ func (ec *ExportCmd) Run(cmd *cobra.Command, adapter adapters.Reader) error {
 			return ctx.Err()
 		case group, ok := <-groupChan:
 			if !ok {
-				return nil
+				return ec.writeChecksums()
 			}
 			if err := ec.handleGroup(ctx, group); err != nil {
 				app.Log().Error("Error processing group", "err", err)
 			}
 		}
 	}
+}
+
+func (ec *ExportCmd) writeChecksums() error {
+	if !ec.CreateChecksums || len(ec.Manifest) == 0 {
+		return nil
+	}
+
+	manifestPath := filepath.Join(ec.Dest, "checksums.txt")
+	f, err := os.Create(manifestPath)
+	if err != nil {
+		return fmt.Errorf("create checksums.txt: %w", err)
+	}
+	defer f.Close()
+
+	// Sort manifest by filename for consistent output
+	sort.Slice(ec.Manifest, func(i, j int) bool {
+		return ec.Manifest[i].FileName < ec.Manifest[j].FileName
+	})
+
+	for _, entry := range ec.Manifest {
+		if _, err := fmt.Fprintf(f, "%s  %s\n", entry.Hash, entry.FileName); err != nil {
+			return fmt.Errorf("write checksums.txt: %w", err)
+		}
+	}
+
+	ec.app.Log().Info("Created checksums.txt", "path", manifestPath)
+	return nil
 }
 
 func (ec *ExportCmd) handleGroup(ctx context.Context, group *assets.Group) error {
@@ -89,8 +120,30 @@ func (ec *ExportCmd) exportAsset(ctx context.Context, asset *assets.Asset) error
 	}
 	defer w.Close()
 
-	if _, err := io.Copy(w, r); err != nil {
+	var writers io.Writer = w
+	var sha256Hash hash.Hash
+
+	if ec.CreateChecksums {
+		sha256Hash = sha256.New()
+		writers = io.MultiWriter(w, sha256Hash)
+	}
+
+	copied, err := io.Copy(writers, r)
+	if err != nil {
 		return fmt.Errorf("copy content: %w", err)
+	}
+
+	if ec.CreateChecksums {
+		relPath, err := filepath.Rel(ec.Dest, destPath)
+		if err != nil {
+			relPath = filepath.Base(destPath) // Fallback
+		}
+		ec.Manifest = append(ec.Manifest, ManifestEntry{
+			Date:     captureDate,
+			FileName: relPath,
+			Hash:     hex.EncodeToString(sha256Hash.Sum(nil)),
+			Size:     copied,
+		})
 	}
 
 	// Restore mtime

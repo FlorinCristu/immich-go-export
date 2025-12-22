@@ -13,11 +13,20 @@ import (
 )
 
 type ExportCmd struct {
-	app         *app.Application
-	Dest        string
-	DryRun      bool
-	DateInPath  bool
-	IgnoreFiles []string
+	app             *app.Application
+	Dest            string
+	DryRun          bool
+	DateInPath      bool
+	CreateChecksums bool
+	IgnoreFiles     []string
+	Manifest        []ManifestEntry
+}
+
+type ManifestEntry struct {
+	Date     time.Time
+	FileName string
+	Hash     string
+	Size     int64
 }
 
 func NewExportCommand(ctx context.Context, app *app.Application) *cobra.Command {
@@ -29,6 +38,7 @@ func NewExportCommand(ctx context.Context, app *app.Application) *cobra.Command 
 
 	ec := &ExportCmd{app: app}
 	cmd.PersistentFlags().StringVar(&ec.Dest, "dest", ".", "Destination directory for exported files")
+	cmd.PersistentFlags().BoolVar(&ec.CreateChecksums, "checksums", false, "Create a checksums.txt file in the destination directory")
 
 	// Add subcommands
 	cmd.AddCommand(gp.NewFromGooglePhotosCommand(ctx, cmd, app, ec))
